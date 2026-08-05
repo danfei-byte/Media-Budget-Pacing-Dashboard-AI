@@ -1,0 +1,836 @@
+<!DOCTYPE html><script type="application/json" id="cowork-artifact-meta">
+{
+  "name": "Ad Budget Pacing Dashboard",
+  "schemaVersion": 1,
+  "description": "Interactive ad budget pacing dashboard for one client across Meta and Programmatic (StackAdapt + PulsePoint) on Audience 1, Audience 2, and Audience 3 campaigns. Enter planned gross budgets, record date, and month-to-record-date net spend + impressions per DSP; it computes audience fee (Audience 3 Meta & SA, $3/1k impr), gross spend (net/0.85), spend %, remaining gross/net budget, calendar-month timing %, and pacing status. Programmatic pacing is measured against the combined budget. Inputs persist in the browser."
+}
+</script>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ad Budget Pacing Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.0/dist/chart.umd.js" integrity="sha384-iU8HYtnGQ8Cy4zl7gbNMOhsDTTKX02BTXptVP/vqAWIaTfM7isw76iyZCsjL2eVi" crossorigin="anonymous"></script>
+<style>
+  :root {
+    color-scheme: light;
+    --navy: #0d2649;
+    --orange: #f05c45;
+    --navy-soft: #1c3a63;
+    --orange-soft: #fdeae6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    margin: 0; background: #f5f6f8; color: #1c2128; line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 18px 60px; }
+  h1 { font-size: 22px; margin: 0 0 2px; letter-spacing: -0.3px; color: var(--navy); }
+  .sub { color: #6a737d; font-size: 13px; margin: 0 0 16px; }
+
+  /* tabs */
+  .tabs { display: flex; gap: 6px; border-bottom: 1px solid #e3e6ea; margin-bottom: 20px; }
+  .tab-btn {
+    border: none; background: none; padding: 10px 18px; font-size: 14px; font-weight: 600;
+    color: #6a737d; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+    display: flex; align-items: center; gap: 7px;
+  }
+  .tab-btn:hover { color: var(--navy); }
+  .tab-btn.active { color: var(--navy); border-bottom-color: var(--orange); }
+  .tab-btn .dot { font-size: 11px; font-weight: 700; background: #eef0f2; color: #57606a; border-radius: 20px; padding: 1px 7px; }
+  .tab-btn.active .dot { background: var(--orange-soft); color: var(--orange); }
+  .panel { display: none; }
+  .panel.active { display: block; animation: fade .18s ease; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11px; font-weight: 600; color: #57606a; text-transform: uppercase; letter-spacing: 0.4px; }
+  .field input { border: 1px solid #d0d7de; border-radius: 7px; padding: 7px 9px; font-size: 14px; background: #fff; color: #1c2128; width: 100%; }
+  .field input:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 2px rgba(13,38,73,0.15); }
+  .btn { border: 1px solid #d0d7de; background: #fff; color: #424a53; border-radius: 7px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .btn:hover { background: #f3f4f6; }
+  .btn.primary { background: var(--orange); border-color: var(--orange); color: #fff; }
+  .btn.primary:hover { background: #d94a34; }
+  .btn.primary:disabled { background: #f0c4bc; border-color: #f0c4bc; cursor: default; }
+
+  /* ---------- DASHBOARD panel ---------- */
+  .dash-top {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 16px;
+    background: #fff; border: 1px solid #e3e6ea; border-radius: 12px;
+    padding: 14px 18px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+  }
+  .dash-top .meta-line { font-size: 13px; color: #57606a; }
+  .dash-top .meta-line strong { color: #1c2128; }
+  .timing-badge { margin-left: auto; text-align: right; display: flex; flex-direction: column; gap: 2px; }
+  .timing-badge .lab { font-size: 11px; font-weight: 600; color: #57606a; text-transform: uppercase; letter-spacing: 0.4px; }
+  .timing-badge .val { font-size: 26px; font-weight: 700; color: var(--navy); line-height: 1; }
+  .timing-badge .days { font-size: 11px; color: #6a737d; }
+
+  /* ---------- CLIENT TOTAL card ---------- */
+  .client-card {
+    background: linear-gradient(135deg, var(--navy) 0%, var(--navy-soft) 100%);
+    color: #fff; border-radius: 14px; margin-bottom: 18px; overflow: hidden;
+    box-shadow: 0 4px 14px rgba(13,38,73,0.22);
+  }
+  .client-head { display: flex; align-items: center; gap: 10px; padding: 14px 18px 6px; }
+  .client-head h2 { font-size: 16px; margin: 0; letter-spacing: -0.2px; color: #fff; }
+  .client-head .scope { font-size: 11px; color: #aebfd6; font-weight: 500; }
+  .client-head .client-status { margin-left: auto; }
+  .client-body { padding: 6px 18px 18px; }
+  .client-metrics {
+    display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr 1fr 1fr; gap: 10px;
+    align-items: end; margin-bottom: 14px;
+  }
+  @media (max-width: 860px) { .client-metrics { grid-template-columns: 1fr 1fr 1fr; } }
+  @media (max-width: 520px) { .client-metrics { grid-template-columns: 1fr 1fr; } }
+  .cm { display: flex; flex-direction: column; gap: 2px; }
+  .cm .k { font-size: 10px; font-weight: 600; color: #9fb2cc; text-transform: uppercase; letter-spacing: 0.4px; }
+  .cm .v { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; }
+  .cm.hero .v { font-size: 26px; color: #fff; }
+  .cm .v.accent { color: var(--orange); }
+  .client-pacebar .pacebar-track { background: rgba(255,255,255,0.18); height: 11px; }
+  .client-pacebar .pacebar-tick { background: #fff; }
+  .client-pacebar .pacebar-legend { color: #aebfd6; }
+  /* client forecast strip */
+  .client-fc {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 18px;
+    margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.16);
+  }
+  .client-fc .fc-tag { font-size: 10px; font-weight: 700; color: #9fb2cc; text-transform: uppercase; letter-spacing: 0.5px; }
+  .client-fc .fcm { display: flex; flex-direction: column; gap: 1px; }
+  .client-fc .fcm .k { font-size: 10px; font-weight: 600; color: #9fb2cc; text-transform: uppercase; letter-spacing: 0.4px; }
+  .client-fc .fcm .v { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; }
+  .client-fc .fcm .v.na { color: #aebfd6; font-weight: 600; font-size: 13px; }
+
+  .result-card { background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; margin-bottom: 16px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+  .result-head { display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-bottom: 1px solid #eef0f2; background: #fafbfc; }
+  .result-head h2 { font-size: 16px; margin: 0; letter-spacing: -0.2px; color: var(--navy); }
+  .result-head .totline { margin-left: auto; font-size: 12px; color: #57606a; }
+  .result-head .totline strong { color: #1c2128; font-size: 13px; }
+  .tag { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 20px; text-transform: uppercase; letter-spacing: 0.4px; }
+  .tag.fee { background: var(--orange-soft); color: var(--orange); }
+  .result-cols { display: grid; grid-template-columns: 1fr 1fr; }
+  @media (max-width: 760px) { .result-cols { grid-template-columns: 1fr; } }
+  .result-col { padding: 14px 16px; }
+  .result-col + .result-col { border-left: 1px solid #eef0f2; }
+  @media (max-width: 760px) { .result-col + .result-col { border-left: none; border-top: 1px solid #eef0f2; } }
+  .result-col h3 { font-size: 13px; margin: 0 0 10px; color: #424a53; text-transform: uppercase; letter-spacing: 0.5px; }
+
+  .out-row { display: flex; justify-content: space-between; align-items: baseline; padding: 3px 0; font-size: 13px; }
+  .out-row .k { color: #57606a; }
+  .out-row .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .out-row.big .v { font-size: 18px; color: var(--navy); }
+  .pacebar-wrap { margin-top: 10px; }
+  .pacebar-track { position: relative; height: 9px; background: #e7ebf0; border-radius: 5px; }
+  .pacebar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; }
+  .pacebar-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #1c2128; border-radius: 1px; }
+  .pacebar-legend { display: flex; justify-content: space-between; font-size: 10px; color: #8a929b; margin-top: 4px; }
+
+  /* forecast block inside result cards */
+  .fc-block { margin-top: 12px; padding: 10px 11px; background: #fafbfc; border: 1px solid #eef0f2; border-radius: 9px; }
+  .fc-block .fc-head { font-size: 11px; font-weight: 700; color: #57606a; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 6px; display:flex; align-items:center; gap:6px; }
+  .fc-block .fc-head .fc-ico { color: var(--orange); }
+  .fc-block .fc-na { font-size: 12px; color: #8a929b; font-style: italic; }
+
+  .pill { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 20px; }
+  .pill.on { background: #dcfce7; color: #166534; }
+  .pill.ahead { background: var(--orange-soft); color: var(--orange); }
+  .pill.behind { background: #dbe3f0; color: var(--navy); }
+  .pill.over { background: #fee2e2; color: #991b1b; }
+  .pill.na { background: #eef0f2; color: #8a929b; }
+
+  .summary { background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+  .summary h2 { font-size: 16px; margin: 0 0 12px; color: var(--navy); }
+  .summary .tbl-scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: right; padding: 7px 9px; border-bottom: 1px solid #eef0f2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: #57606a; font-weight: 600; }
+  th.fc-col, td.fc-col { background: #fcf7f5; }
+  th.fc-sep, td.fc-sep { border-left: 2px solid var(--orange-soft); }
+  tr.grp td { background: #fafbfc; font-weight: 700; color: var(--navy); }
+  tr.grp td.fc-col { background: #fbf2ef; }
+  tr.client-row td { background: var(--navy); color: #fff; font-weight: 700; }
+  tr.client-row td.fc-col { background: #14305a; }
+  .chart-box { margin-top: 18px; height: 320px; }
+
+  /* ---------- INPUTS panel ---------- */
+  .inputs-intro { font-size: 12px; color: #8a929b; margin: -4px 2px 16px; }
+  .topbar { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+  .save-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 18px; }
+  .save-row .dirty { font-size: 12px; font-weight: 600; }
+  .save-row .dirty.unsaved { color: var(--orange); }
+  .save-row .dirty.saved { color: #57606a; }
+  .quickchips { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+  .chip { font-size: 11px; font-weight: 600; border: 1px solid #d0d7de; background: #fff; color: #424a53; border-radius: 20px; padding: 3px 10px; cursor: pointer; }
+  .chip:hover { border-color: var(--navy); color: var(--navy); }
+  .chip.active { background: var(--navy); border-color: var(--navy); color: #fff; }
+  .campaign { background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; margin-bottom: 16px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+  .campaign-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid #eef0f2; background: #fafbfc; }
+  .campaign-head h2 { font-size: 16px; margin: 0; letter-spacing: -0.2px; color: var(--navy); }
+  .channels { display: grid; grid-template-columns: 1fr 1fr; }
+  @media (max-width: 760px) { .channels { grid-template-columns: 1fr; } }
+  .channel { padding: 14px 16px; }
+  .channel + .channel { border-left: 1px solid #eef0f2; }
+  @media (max-width: 760px) { .channel + .channel { border-left: none; border-top: 1px solid #eef0f2; } }
+  .channel h3 { font-size: 13px; margin: 0 0 10px; color: #424a53; text-transform: uppercase; letter-spacing: 0.5px; }
+  .inrow { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 10px; margin-bottom: 4px; }
+  .ministack { display: flex; flex-direction: column; gap: 8px; }
+  .dsp-block { border: 1px dashed #dde1e5; border-radius: 8px; padding: 9px 10px; }
+  .dsp-block .dsp-name { font-size: 11px; font-weight: 700; color: #57606a; margin-bottom: 6px; }
+  .live-echo { margin-top: 10px; padding-top: 8px; border-top: 1px dashed #e7ebf0; font-size: 12px; color: #6a737d; display: flex; justify-content: space-between; }
+  .live-echo .v { font-weight: 600; color: #1c2128; font-variant-numeric: tabular-nums; }
+
+  /* ---------- HISTORY panel ---------- */
+  .hist-intro { font-size: 12px; color: #8a929b; margin: -4px 2px 16px; }
+  .hist-empty { background: #fff; border: 1px dashed #d0d7de; border-radius: 12px; padding: 28px; text-align: center; color: #8a929b; font-size: 13px; }
+  .hist-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .hist-card { background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; padding: 13px 14px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+  .hist-card.active { border-color: var(--navy); box-shadow: 0 0 0 2px rgba(13,38,73,0.12); }
+  .hist-card .hc-top { display: flex; align-items: baseline; gap: 8px; }
+  .hist-card .hc-date { font-size: 15px; font-weight: 700; color: var(--navy); }
+  .hist-card .hc-cur { font-size: 10px; font-weight: 700; color: var(--orange); text-transform: uppercase; letter-spacing: 0.4px; margin-left: auto; }
+  .hist-card .hc-saved { font-size: 11px; color: #8a929b; margin: 2px 0 9px; }
+  .hist-card .hc-stat { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 3px; font-variant-numeric: tabular-nums; }
+  .hist-card .hc-stat .k { color: #57606a; }
+  .hist-card .hc-stat .v { font-weight: 600; }
+  .hist-card .hc-actions { display: flex; gap: 7px; margin-top: 11px; }
+  .hist-card .hc-actions .btn { flex: 1; text-align: center; }
+  .btn.danger { color: #991b1b; border-color: #f3c4c4; }
+  .btn.danger:hover { background: #fdeaea; }
+  .hist-chart-wrap { background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; padding: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+  .hist-chart-wrap h2 { font-size: 16px; margin: 0 0 4px; color: var(--navy); }
+  .hist-chart-wrap .hcw-sub { font-size: 12px; color: #8a929b; margin: 0 0 12px; }
+  .hist-chart-box { height: 340px; }
+
+  .foot { font-size: 11px; color: #8a929b; margin-top: 18px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Ad Budget Pacing Dashboard</h1>
+  <p class="sub">Client &mdash; Meta &amp; Programmatic (StackAdapt + PulsePoint) across Audience 1, Audience 2, and Audience 3. All client-facing figures are gross and reflect the estimated complete record-date spend. The <strong>run-rate forecast</strong> projects month-end spend from recent daily pace, so mid-flight budget changes don't distort the read.</p>
+
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
+    <button class="tab-btn" data-tab="inputs">Inputs <span class="dot">edit</span></button>
+    <button class="tab-btn" data-tab="history">History <span class="dot" id="histCount">0</span></button>
+  </div>
+
+  <!-- ============ DASHBOARD ============ -->
+  <div class="panel active" id="panel-dashboard">
+    <div class="dash-top">
+      <div class="meta-line">Record date: <strong id="d-date">&mdash;</strong></div>
+      <div class="meta-line">Recorded dates: <strong id="d-count">0</strong></div>
+      <div class="meta-line">Agency fee: <strong id="d-agency">&mdash;</strong> &middot; Audience fee: <strong id="d-aud">&mdash;</strong>/1k impr</div>
+      <div class="meta-line">Run-rate window: <strong id="d-win">&mdash;</strong> &middot; <span id="d-remain">&mdash;</span></div>
+      <div class="timing-badge">
+        <span class="lab">Timing % (month elapsed)</span>
+        <span class="val" id="timingVal">&mdash;</span>
+        <span class="days" id="timingDays"></span>
+      </div>
+    </div>
+
+    <div id="clientTotal"></div>
+
+    <div id="results"></div>
+
+    <div class="summary">
+      <h2>Summary &mdash; gross spend, pacing &amp; forecast by campaign &amp; channel</h2>
+      <div class="tbl-scroll"><table id="summaryTable"></table></div>
+      <div class="chart-box"><canvas id="paceChart"></canvas></div>
+    </div>
+  </div>
+
+  <!-- ============ INPUTS ============ -->
+  <div class="panel" id="panel-inputs">
+    <p class="inputs-intro">Enter the <strong>estimated complete record-date net (in-platform) spend</strong> &mdash; the in-platform figure plus the estimated remainder of the record day (yesterday's full-day spend minus what's already spent at the record point). Also enter the <strong>recent N-day net spend</strong> per DSP (N = the run-rate window below) &mdash; this drives the month-end forecast. Gross = net &divide; (1 &minus; agency fee). Audience fee applies only to Audience 3 on Meta &amp; StackAdapt.</p>
+    <div class="topbar">
+      <div class="field"><label>Record date</label><input type="date" id="recordDate"></div>
+      <div class="field"><label>Agency fee (%)</label><input type="number" id="agencyFee" step="0.5" value="15"></div>
+      <div class="field"><label>Audience fee ($ / 1,000 impr)</label><input type="number" id="audRate" step="0.1" value="3"></div>
+      <div class="field"><label>Run-rate window (days)</label><input type="number" id="runWindow" step="1" min="1" value="5"></div>
+      <button class="btn" id="resetBtn" title="Reset to 6/29 defaults">Reset defaults</button>
+    </div>
+    <div class="save-row">
+      <button class="btn primary" id="saveSnapBtn">Save / record this date</button>
+      <span class="dirty" id="dirtyState"></span>
+      <div class="quickchips" id="quickChips"></div>
+    </div>
+    <div id="inputs-campaigns"></div>
+  </div>
+
+  <!-- ============ HISTORY ============ -->
+  <div class="panel" id="panel-history">
+    <p class="hist-intro">Every date you save on the Inputs tab is recorded here. Click <strong>Load</strong> to pull a date's numbers back into the dashboard, or <strong>Delete</strong> to remove a record. The chart tracks spend % across your recorded dates against the timing line.</p>
+    <div id="histList"></div>
+    <div class="hist-chart-wrap" id="histChartWrap" style="display:none">
+      <h2>Spend % across recorded dates</h2>
+      <p class="hcw-sub">Client total and each campaign, with the calendar timing line for reference. Points are your saved record dates.</p>
+      <div class="hist-chart-box"><canvas id="histChart"></canvas></div>
+    </div>
+  </div>
+
+  <p class="foot">Spend % and remaining budget compute live from your inputs. The <strong>run-rate forecast</strong> projects month-end gross = (net-to-date + recent daily net &times; remaining days) grossed up by each channel's to-date gross/net ratio; outlook flags &plusmn;10% vs budget as the tolerance band. Programmatic pacing &amp; forecast are measured against the combined programmatic budget (StackAdapt + PulsePoint). The client total sums all campaigns and channels shown (Doximity excluded). Saved snapshots and inputs persist in this browser.</p>
+</div>
+
+<script>
+// rec5 = recent N-day net spend per DSP (N = runWindow, rolling with the record date).
+// Used for the run-rate forecast; gross-up uses each channel's to-date gross/net ratio.
+const DEFAULTS = {
+  recordDate: "2026-06-29",
+  agencyFee: 15,
+  audRate: 3,
+  runWindow: 5,
+  campaigns: {
+    // 6/29 = complete cumulative net spend (6/1–6/29; 6/29 is a finished day, no partial-day estimate needed).
+    // rec5 = recent 5-day net spend (6/25–6/29) from the sheet's "Recent 5-day net spend" columns.
+    // NOTE: Audience 1 StackAdapt was PAUSED 6/17 — no future spend — so its forward run-rate (rec5) is 0; its $3,036.28
+    //       window spend stays in sa.net (spend-to-date). Audience 2 SA paused earlier (net 0).
+    // Audience 3 SA rec5 (515.21) is estimated: sheet left it blank, so derived from the 6/21→6/29 net delta
+    //       ($2,542.74 − $1,718.40 = $824.34 over 8 days → ×5/8). All other rec5 are direct from the sheet.
+    "Audience 1":      { metaBudget: 25990.51, progBudget: 17325.79, fee: false,
+                meta:{net:20139.59, impr:0, rec5:3946.65}, sa:{net:3036.28, impr:0, rec5:0}, pp:{net:10124.52, rec5:1977.11} },
+    "Audience 2":   { metaBudget: 7500.00,  progBudget: 8500.00,  fee: false,
+                meta:{net:6231.13, impr:0, rec5:640.19}, sa:{net:0, impr:0, rec5:0}, pp:{net:7201.33, rec5:1594.02} },
+    "Audience 3": { metaBudget: 33802.35, progBudget: 3851.00,  fee: true,
+                meta:{net:26209.45, impr:700905, rec5:3152.45}, sa:{net:2542.74, impr:236230, rec5:515.21}, pp:{net:0, rec5:0} }
+  }
+};
+// Prior recorded date (6/21) preserved so it remains in history alongside 6/29.
+const REC_0621 = {
+  recordDate: "2026-06-21", agencyFee: 15, audRate: 3, runWindow: 5,
+  campaigns: {
+    "Audience 1":      { metaBudget: 25990.51, progBudget: 17325.79, fee: false,
+                meta:{net:13847.41, impr:0, rec5:3981.82}, sa:{net:3036.28, impr:0, rec5:0}, pp:{net:6940.38, rec5:2051.73} },
+    "Audience 2":   { metaBudget: 7500.00,  progBudget: 8500.00,  fee: false,
+                meta:{net:5201.68, impr:0, rec5:650.03}, sa:{net:0, impr:0, rec5:0}, pp:{net:4635.65, rec5:1655.58} },
+    "Audience 3": { metaBudget: 33802.35, progBudget: 3851.00,  fee: true,
+                meta:{net:20974.52, impr:564615, rec5:3392.57}, sa:{net:1718.40, impr:155705, rec5:523.26}, pp:{net:0, rec5:0} }
+  }
+};
+// Prior recorded date (6/16) preserved so it remains in history alongside 6/21.
+const REC_0616 = {
+  recordDate: "2026-06-16", agencyFee: 15, audRate: 3, runWindow: 5,
+  campaigns: {
+    "Audience 1":      { metaBudget: 25990.51, progBudget: 17325.79, fee: false,
+                meta:{net:9865.01, impr:0, rec5:4171.12}, sa:{net:2823.98, impr:0, rec5:1424.14}, pp:{net:4888.66, rec5:2106.83} },
+    "Audience 2":   { metaBudget: 7500.00,  progBudget: 8500.00,  fee: false,
+                meta:{net:4551.60, impr:0, rec5:1514.52}, sa:{net:0, impr:0, rec5:0}, pp:{net:2980.09, rec5:1696.83} },
+    "Audience 3": { metaBudget: 33802.35, progBudget: 3851.00,  fee: true,
+                meta:{net:17581.93, impr:470340, rec5:6152.94}, sa:{net:1195.14, impr:105311, rec5:517.47}, pp:{net:0, rec5:0} }
+  }
+};
+// Prior recorded date (6/15) kept in history so the trend line spans 6/14 -> 6/15 -> 6/16.
+const REC_0615 = {
+  recordDate: "2026-06-15", agencyFee: 15, audRate: 3, runWindow: 5,
+  campaigns: {
+    "Audience 1":      { metaBudget: 25990.51, progBudget: 17325.79, fee: false,
+                meta:{net:9005.56, impr:0, rec5:4087.79}, sa:{net:2598.94, impr:0, rec5:1492.29}, pp:{net:4471.90, rec5:980.98} },
+    "Audience 2":   { metaBudget: 7500.00,  progBudget: 8500.00,  fee: false,
+                meta:{net:4324.02, impr:0, rec5:1636.28}, sa:{net:0, impr:0, rec5:0}, pp:{net:2641.75, rec5:1709.71} },
+    "Audience 3": { metaBudget: 33802.35, progBudget: 3851.00,  fee: true,
+                meta:{net:16418.14, impr:441076, rec5:5867.33}, sa:{net:1095.50, impr:95594, rec5:522.79}, pp:{net:0, rec5:0} }
+  }
+};
+// Prior recorded date kept in history so the trend line spans 6/14 -> 6/15.
+// (No recent-N-day data captured for 6/14, so its forecast shows as N/A.)
+const REC_0614 = {
+  recordDate: "2026-06-14", agencyFee: 15, audRate: 3, runWindow: 5,
+  campaigns: {
+    "Audience 1":      { metaBudget: 25990.51, progBudget: 17325.79, fee: false,
+                meta:{net:8221.99, impr:0, rec5:0}, sa:{net:2298.44, impr:0, rec5:0}, pp:{net:4051.81, rec5:0} },
+    "Audience 2":   { metaBudget: 7500.00,  progBudget: 8500.00,  fee: false,
+                meta:{net:4010.53, impr:0, rec5:0}, sa:{net:0, impr:0, rec5:0}, pp:{net:2305.18, rec5:0} },
+    "Audience 3": { metaBudget: 33802.35, progBudget: 3851.00,  fee: true,
+                meta:{net:15067.62, impr:399919, rec5:0}, sa:{net:990.49, impr:86272, rec5:0}, pp:{net:0, rec5:0} }
+  }
+};
+const ORDER = ["Audience 1","Audience 2","Audience 3"];
+const STORE_KEY = "clientPacing_v1";
+const FC_TOL = 0.10; // forecast outlook tolerance band vs budget
+
+const C_OVER = '#dc2626', C_AHEAD = '#f05c45', C_BEHIND = '#0d2649', C_ON = '#16a34a';
+const CAMP_COLOR = { "Audience 1":'#0d2649', "Audience 2":'#5b7fa6', "Audience 3":'#9aa6b4' };
+
+const clone = o => JSON.parse(JSON.stringify(o));
+
+function loadState() {
+  // Return the current-version state as-is once it exists.
+  try { const s = JSON.parse(localStorage.getItem(STORE_KEY)); if (s && s.current && s.snapshots) return s; } catch(e){}
+  // First load on this version: seed 6/29 as the current view, while preserving
+  // any history the user already saved under prior versions.
+  const st = { current: clone(DEFAULTS), snapshots: {} };
+  let prior = null;
+  for (const k of []) {
+    try { const old = JSON.parse(localStorage.getItem(k));
+      if (old && old.snapshots) { prior = old.snapshots; break; }
+      if (old && old.campaigns) { st.snapshots[old.recordDate] = Object.assign(clone(old), { savedAt: Date.now() }); break; }
+    } catch(e){}
+  }
+  if (prior) st.snapshots = clone(prior);                 // carry forward prior records (e.g. 5/20, 6/8, 6/14, 6/15, 6/16, 6/21)
+  // Ensure the 6/14, 6/15, 6/16, 6/21 and 6/29 records are present as saved snapshots.
+  if (!st.snapshots[REC_0614.recordDate]) st.snapshots[REC_0614.recordDate] = Object.assign(clone(REC_0614), { savedAt: Date.now() });
+  if (!st.snapshots[REC_0615.recordDate]) st.snapshots[REC_0615.recordDate] = Object.assign(clone(REC_0615), { savedAt: Date.now() });
+  if (!st.snapshots[REC_0616.recordDate]) st.snapshots[REC_0616.recordDate] = Object.assign(clone(REC_0616), { savedAt: Date.now() });
+  if (!st.snapshots[REC_0621.recordDate]) st.snapshots[REC_0621.recordDate] = Object.assign(clone(REC_0621), { savedAt: Date.now() });
+  st.snapshots[DEFAULTS.recordDate] = Object.assign(clone(DEFAULTS), { savedAt: Date.now() });
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(st)); } catch(e){}
+  return st;
+}
+function saveState() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch(e){} }
+let state = loadState();
+if (state.current && (state.current.runWindow === undefined || state.current.runWindow === null)) state.current.runWindow = 5;
+const cur = () => state.current;
+
+const fmt = n => isFinite(n) ? n.toLocaleString('en-US',{style:'currency',currency:'USD'}) : '$0.00';
+const pct = n => isFinite(n) ? (n*100).toFixed(1)+'%' : '—';
+const num = v => { const x = parseFloat(v); return isFinite(x) ? x : 0; };
+const signPct = n => (n>=0?'+':'') + pct(n);
+
+function daysInMonth(s){ const d=new Date(s+"T00:00:00"); return new Date(d.getFullYear(),d.getMonth()+1,0).getDate(); }
+function dayOfMonth(s){ return new Date(s+"T00:00:00").getDate(); }
+function timingFor(date){ if(!date) return NaN; return dayOfMonth(date)/daysInMonth(date); }
+function remainingDaysFor(date){ if(!date) return 0; return Math.max(daysInMonth(date)-dayOfMonth(date), 0); }
+function gross(net, fee, agency){ return (net+fee)/(1-agency/100); }
+function fmtDate(s){ try { return new Date(s+"T00:00:00").toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}); } catch(e){ return s; } }
+function fmtSaved(ts){ try { return new Date(ts).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); } catch(e){ return ''; } }
+
+function computeFrom(data){
+  const agency = num(data.agencyFee), aud = num(data.audRate), timing = timingFor(data.recordDate);
+  const remDays = remainingDaysFor(data.recordDate);
+  const win = Math.max(num(data.runWindow)||5, 1);
+  const rows = [];
+  // forecast helper: gross-up forecast net by the channel's to-date gross/net ratio
+  function fc(net, grossSpend, rec5){
+    const daily = rec5/win;
+    const fcNet = net + daily*remDays;
+    const ratio = net>0 ? grossSpend/net : 1/(1-agency/100);
+    const fcGross = fcNet*ratio;
+    return { fcDaily:daily, fcNet, fcGross, fcHas: rec5>0 };
+  }
+  ORDER.forEach(key => {
+    const c = data.campaigns[key];
+    const metaFee = c.fee ? num(c.meta.impr)/1000*aud : 0;
+    const saFee   = c.fee ? num(c.sa.impr)/1000*aud : 0;
+    const metaNet = num(c.meta.net), metaGross = gross(metaNet, metaFee, agency);
+    const progNet = num(c.sa.net)+num(c.pp.net), progFee = saFee, progGross = gross(progNet, progFee, agency);
+    const metaBudget = num(c.metaBudget), progBudget = num(c.progBudget);
+    const metaRec5 = num(c.meta.rec5), progRec5 = num(c.sa.rec5)+num(c.pp.rec5);
+    const mf = fc(metaNet, metaGross, metaRec5), pf = fc(progNet, progGross, progRec5);
+    rows.push({ campaign:key, channel:'Meta', fee:metaFee, budget:metaBudget, net:metaNet, grossSpend:metaGross,
+      spendPct: metaBudget>0?metaGross/metaBudget:NaN, remGross: metaBudget-metaGross, remNet:(metaBudget-metaGross)*(1-agency/100),
+      timing, delta:(metaBudget>0?metaGross/metaBudget:0)-timing,
+      fcDaily:mf.fcDaily, fcNet:mf.fcNet, fcGross:mf.fcGross, fcHas:mf.fcHas,
+      fcPct: metaBudget>0?mf.fcGross/metaBudget:NaN, fcVar: metaBudget>0?mf.fcGross/metaBudget-1:NaN });
+    rows.push({ campaign:key, channel:'Programmatic', fee:progFee, budget:progBudget, net:progNet, grossSpend:progGross,
+      spendPct: progBudget>0?progGross/progBudget:NaN, remGross: progBudget-progGross, remNet:(progBudget-progGross)*(1-agency/100),
+      timing, delta:(progBudget>0?progGross/progBudget:0)-timing,
+      fcDaily:pf.fcDaily, fcNet:pf.fcNet, fcGross:pf.fcGross, fcHas:pf.fcHas,
+      fcPct: progBudget>0?pf.fcGross/progBudget:NaN, fcVar: progBudget>0?pf.fcGross/progBudget-1:NaN });
+  });
+  return rows;
+}
+function compute(){ return computeFrom(cur()); }
+
+function clientFrom(rows, agency){
+  const budget = rows.reduce((s,r)=>s+r.budget,0);
+  const grossSpend = rows.reduce((s,r)=>s+r.grossSpend,0);
+  const remGross = budget-grossSpend;
+  const timing = rows.length?rows[0].timing:NaN;
+  const spendPct = budget>0?grossSpend/budget:NaN;
+  return { budget, grossSpend, remGross, remNet: remGross*(1-agency/100), timing, spendPct, delta: spendPct-timing };
+}
+// Aggregate forecast across a set of rows; channels without recent data contribute their flat to-date gross.
+function fcAggregate(rows){
+  const budget = rows.reduce((s,r)=>s+r.budget,0);
+  const fcGross = rows.reduce((s,r)=>s+(r.fcHas?r.fcGross:r.grossSpend),0);
+  const fcHas = rows.some(r=>r.fcHas);
+  const fcPct = budget>0?fcGross/budget:NaN;
+  return { fcGross, fcPct, fcVar: isFinite(fcPct)?fcPct-1:NaN, fcHas };
+}
+
+function paceClass(r){
+  if(!isFinite(r.spendPct)) return {cls:'behind',label:'—'};
+  if(r.spendPct>=1) return {cls:'over',label:'Over budget'};
+  if(r.delta>0.05) return {cls:'ahead',label:'Ahead'};
+  if(r.delta<-0.05) return {cls:'behind',label:'Behind'};
+  return {cls:'on',label:'On pace'};
+}
+function paceColor(spendPct, delta){
+  return spendPct>=1?C_OVER:(delta>0.05?C_AHEAD:(delta<-0.05?C_BEHIND:C_ON));
+}
+// forecast outlook from variance vs budget
+function fcClass(o){
+  if(!o.fcHas || !isFinite(o.fcVar)) return {cls:'na', label:'No run-rate'};
+  if(o.fcVar > FC_TOL)  return {cls:'over',   label:'Will overspend'};
+  if(o.fcVar < -FC_TOL) return {cls:'behind', label:'Will underspend'};
+  return {cls:'on', label:'On track'};
+}
+
+function paceBar(r, extraClass){
+  const sp = isFinite(r.spendPct)?r.spendPct:0;
+  const w = Math.min(sp,1)*100, t = Math.min(Math.max(r.timing,0),1)*100;
+  const color = paceColor(r.spendPct, r.delta);
+  return `<div class="pacebar-wrap ${extraClass||''}"><div class="pacebar-track">
+    <div class="pacebar-fill" style="width:${w}%;background:${color}"></div>
+    <div class="pacebar-tick" style="left:${t}%" title="Timing ${pct(r.timing)}"></div></div>
+    <div class="pacebar-legend"><span>0%</span><span>spend ${pct(r.spendPct)} &middot; timing ${pct(r.timing)}</span><span>100%</span></div></div>`;
+}
+
+// ---------- DASHBOARD: client total ----------
+function buildClientTotal(rows){
+  const root = document.getElementById('clientTotal');
+  const ct = clientFrom(rows, num(cur().agencyFee));
+  const fcc = fcAggregate(rows);
+  const p = paceClass(ct);
+  const fc = fcClass(fcc);
+  const fcStrip = fcc.fcHas ? `
+        <div class="client-fc">
+          <span class="fc-tag">Run-rate forecast &mdash; month-end</span>
+          <div class="fcm"><span class="k">Projected gross spend</span><span class="v">${fmt(fcc.fcGross)}</span></div>
+          <div class="fcm"><span class="k">Projected vs budget</span><span class="v">${pct(fcc.fcPct)} &middot; ${signPct(fcc.fcVar)}</span></div>
+          <div class="fcm"><span class="k">Outlook</span><span class="v"><span class="pill ${fc.cls}">${fc.label}</span></span></div>
+        </div>` : `
+        <div class="client-fc"><span class="fc-tag">Run-rate forecast</span><div class="fcm"><span class="v na">Enter recent ${Math.max(num(cur().runWindow)||5,1)}-day net spend on the Inputs tab to forecast month-end.</span></div></div>`;
+  root.innerHTML = `
+    <div class="client-card">
+      <div class="client-head">
+        <h2>Client total <span class="scope">&mdash; all campaigns &amp; channels (Doximity excl.)</span></h2>
+        <span class="client-status"><span class="pill ${p.cls}">${pct(ct.spendPct)} &middot; ${p.label}</span></span>
+      </div>
+      <div class="client-body">
+        <div class="client-metrics">
+          <div class="cm hero"><span class="k">Gross spend (record-date est.)</span><span class="v">${fmt(ct.grossSpend)}</span></div>
+          <div class="cm"><span class="k">Planned gross budget</span><span class="v">${fmt(ct.budget)}</span></div>
+          <div class="cm"><span class="k">Spend %</span><span class="v accent">${pct(ct.spendPct)}</span></div>
+          <div class="cm"><span class="k">Timing %</span><span class="v">${pct(ct.timing)}</span></div>
+          <div class="cm"><span class="k">Remaining gross</span><span class="v">${fmt(ct.remGross)}</span></div>
+          <div class="cm"><span class="k">Remaining net</span><span class="v">${fmt(ct.remNet)}</span></div>
+        </div>
+        ${paceBar(ct, 'client-pacebar')}
+        ${fcStrip}
+      </div>
+    </div>`;
+}
+
+// ---------- DASHBOARD: result cards ----------
+function buildResults(rows) {
+  const root = document.getElementById('results');
+  root.innerHTML = '';
+  ORDER.forEach(key => {
+    const cr = rows.filter(r=>r.campaign===key);
+    const fee = cur().campaigns[key].fee;
+    const tb = cr.reduce((s,r)=>s+r.budget,0), tg = cr.reduce((s,r)=>s+r.grossSpend,0);
+    const card = document.createElement('div');
+    card.className = 'result-card';
+    card.innerHTML = `
+      <div class="result-head">
+        <h2>${key}</h2>${fee?'<span class="tag fee">Audience fee</span>':''}
+        <span class="totline">Total spent <strong>${fmt(tg)}</strong> of ${fmt(tb)} &middot; ${pct(tb>0?tg/tb:NaN)}</span>
+      </div>
+      <div class="result-cols">
+        ${cr.map(r=>resultCol(r)).join('')}
+      </div>`;
+    root.appendChild(card);
+  });
+}
+function resultCol(r){
+  const p = paceClass(r);
+  const fc = fcClass(r);
+  const feeLine = r.fee>0 ? `<div class="out-row"><span class="k">Audience fee (net)</span><span class="v">${fmt(r.fee)}</span></div>` : '';
+  const fcBlock = r.fcHas ? `
+    <div class="fc-block">
+      <div class="fc-head"><span class="fc-ico">&#9203;</span> Forecast &mdash; month-end (run-rate)</div>
+      <div class="out-row"><span class="k">Daily net run-rate</span><span class="v">${fmt(r.fcDaily)}/day</span></div>
+      <div class="out-row big"><span class="k">Projected gross spend</span><span class="v">${fmt(r.fcGross)}</span></div>
+      <div class="out-row"><span class="k">Projected vs budget</span><span class="v">${pct(r.fcPct)} &middot; ${signPct(r.fcVar)}</span></div>
+      <div class="out-row"><span class="k">Outlook</span><span class="v"><span class="pill ${fc.cls}">${fc.label}</span></span></div>
+    </div>` : `
+    <div class="fc-block"><div class="fc-head"><span class="fc-ico">&#9203;</span> Forecast &mdash; month-end (run-rate)</div>
+      <div class="fc-na">Enter recent net spend for this channel to forecast.</div></div>`;
+  return `<div class="result-col">
+    <h3>${r.channel}${r.channel==='Programmatic'?' <span style="font-weight:400;text-transform:none;color:#8a929b">(SA + PP)</span>':''}</h3>
+    <div class="out-row big"><span class="k">Gross spend (record-date est.)</span><span class="v">${fmt(r.grossSpend)}</span></div>
+    ${feeLine}
+    <div class="out-row"><span class="k">Spend %</span><span class="v"><span class="pill ${p.cls}">${pct(r.spendPct)} &middot; ${p.label}</span></span></div>
+    <div class="out-row"><span class="k">Planned gross budget</span><span class="v">${fmt(r.budget)}</span></div>
+    <div class="out-row"><span class="k">Remaining gross budget</span><span class="v">${fmt(r.remGross)}</span></div>
+    <div class="out-row"><span class="k">Remaining net budget</span><span class="v">${fmt(r.remNet)}</span></div>
+    ${paceBar(r)}
+    ${fcBlock}</div>`;
+}
+
+function renderSummary(rows){
+  const t = document.getElementById('summaryTable');
+  let html = `<thead><tr><th>Campaign / Channel</th><th>Planned gross</th><th>Gross spend</th><th>Spend %</th><th>Timing %</th><th>Delta</th><th>Remaining gross</th><th>Status</th><th class="fc-col fc-sep">Fcst gross</th><th class="fc-col">Fcst %</th><th class="fc-col">Outlook</th></tr></thead><tbody>`;
+  ORDER.forEach(key=>{
+    const cr = rows.filter(r=>r.campaign===key);
+    const tb = cr.reduce((s,r)=>s+r.budget,0), tg = cr.reduce((s,r)=>s+r.grossSpend,0);
+    const gfc = fcAggregate(cr); const gfcc = fcClass(gfc);
+    html += `<tr class="grp"><td>${key} &mdash; total</td><td>${fmt(tb)}</td><td>${fmt(tg)}</td><td>${pct(tb>0?tg/tb:NaN)}</td><td>${pct(cr[0].timing)}</td><td>${signPct((tb>0?tg/tb:0)-cr[0].timing)}</td><td>${fmt(tb-tg)}</td><td></td><td class="fc-col fc-sep">${gfc.fcHas?fmt(gfc.fcGross):'—'}</td><td class="fc-col">${gfc.fcHas?pct(gfc.fcPct):'—'}</td><td class="fc-col"><span class="pill ${gfcc.cls}">${gfcc.label}</span></td></tr>`;
+    cr.forEach(r=>{ const p=paceClass(r); const rfc=fcClass(r);
+      html += `<tr><td style="padding-left:18px">${r.channel}</td><td>${fmt(r.budget)}</td><td>${fmt(r.grossSpend)}</td><td>${pct(r.spendPct)}</td><td>${pct(r.timing)}</td><td>${signPct(r.delta)}</td><td>${fmt(r.remGross)}</td><td><span class="pill ${p.cls}">${p.label}</span></td><td class="fc-col fc-sep">${r.fcHas?fmt(r.fcGross):'—'}</td><td class="fc-col">${r.fcHas?pct(r.fcPct):'—'}</td><td class="fc-col"><span class="pill ${rfc.cls}">${rfc.label}</span></td></tr>`; });
+  });
+  const ct = clientFrom(rows, num(cur().agencyFee));
+  const cfc = fcAggregate(rows); const cfcc = fcClass(cfc);
+  html += `<tr class="client-row"><td>Client total &mdash; all campaigns</td><td>${fmt(ct.budget)}</td><td>${fmt(ct.grossSpend)}</td><td>${pct(ct.spendPct)}</td><td>${pct(ct.timing)}</td><td>${signPct(ct.delta)}</td><td>${fmt(ct.remGross)}</td><td></td><td class="fc-col fc-sep">${cfc.fcHas?fmt(cfc.fcGross):'—'}</td><td class="fc-col">${cfc.fcHas?pct(cfc.fcPct):'—'}</td><td class="fc-col"><span class="pill ${cfcc.cls}">${cfcc.label}</span></td></tr>`;
+  t.innerHTML = html + `</tbody>`;
+}
+
+let chart;
+function renderChart(rows){
+  const labels = rows.map(r=>`${r.campaign} ${r.channel==='Programmatic'?'Prog':'Meta'}`);
+  const spend = rows.map(r=> isFinite(r.spendPct)?+(r.spendPct*100).toFixed(1):0);
+  const fcdata = rows.map(r=> (r.fcHas && isFinite(r.fcPct))?+(r.fcPct*100).toFixed(1):null);
+  const timing = rows.length?+(rows[0].timing*100).toFixed(1):0;
+  const colors = rows.map(r=> paceColor(r.spendPct, r.delta));
+  const ctx = document.getElementById('paceChart');
+  if(chart) chart.destroy();
+  chart = new Chart(ctx,{ type:'bar',
+    data:{ labels, datasets:[
+      { label:'Spend % (to date)', data:spend, backgroundColor:colors, borderRadius:4, order:3 },
+      { label:'Forecast % (month-end)', data:fcdata, backgroundColor:'rgba(240,92,69,0.28)', borderColor:C_AHEAD, borderWidth:1.5, borderRadius:4, order:2 },
+      { label:`Timing % (${timing}%)`, type:'line', data:labels.map(()=>timing), borderColor:'#0d2649', borderDash:[6,4], borderWidth:2, pointRadius:0, order:1 },
+      { label:'Budget (100%)', type:'line', data:labels.map(()=>100), borderColor:'#dc2626', borderDash:[2,3], borderWidth:1.5, pointRadius:0, order:0 } ]},
+    options:{ responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{position:'top'}, tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${c.parsed.y==null?'n/a':c.parsed.y+'%'}`}} },
+      scales:{ y:{ beginAtZero:true, ticks:{callback:v=>v+'%'}, title:{display:true,text:'% of planned gross budget'} } } }
+  });
+}
+
+// ---------- INPUTS ----------
+function buildInputs() {
+  const root = document.getElementById('inputs-campaigns');
+  root.innerHTML = '';
+  ORDER.forEach(key => {
+    const c = cur().campaigns[key];
+    const el = document.createElement('div');
+    el.className = 'campaign';
+    el.innerHTML = `
+      <div class="campaign-head"><h2>${key}</h2>${c.fee?'<span class="tag fee">Audience fee</span>':''}</div>
+      <div class="channels">
+        <div class="channel">
+          <h3>Meta</h3>
+          <div class="inrow">
+            <div class="field"><label>Planned gross budget</label><input type="number" data-k="${key}.metaBudget" value="${c.metaBudget}"></div>
+            <div class="field"><label>Net spend (record-date est.)</label><input type="number" data-k="${key}.meta.net" value="${c.meta.net}"></div>
+            ${c.fee?`<div class="field"><label>Impressions (record-date est.)</label><input type="number" data-k="${key}.meta.impr" value="${c.meta.impr}"></div>`:''}
+            <div class="field"><label>Recent ${Math.max(num(cur().runWindow)||5,1)}-day net spend</label><input type="number" data-k="${key}.meta.rec5" value="${c.meta.rec5||0}"></div>
+          </div>
+          <div class="live-echo"><span>Gross spend &middot; spend % &middot; fcst</span><span class="v" id="echo-${key.replace(/ /g,'_')}-Meta">&mdash;</span></div>
+        </div>
+        <div class="channel">
+          <h3>Programmatic <span style="font-weight:400;text-transform:none;color:#8a929b">(SA + PP, combined budget)</span></h3>
+          <div class="field" style="margin-bottom:10px"><label>Planned gross budget (combined)</label><input type="number" data-k="${key}.progBudget" value="${c.progBudget}"></div>
+          <div class="ministack">
+            <div class="dsp-block"><div class="dsp-name">StackAdapt</div>
+              <div class="inrow">
+                <div class="field"><label>Net spend (record-date est.)</label><input type="number" data-k="${key}.sa.net" value="${c.sa.net}"></div>
+                ${c.fee?`<div class="field"><label>Impressions (record-date est.)</label><input type="number" data-k="${key}.sa.impr" value="${c.sa.impr}"></div>`:''}
+                <div class="field"><label>Recent ${Math.max(num(cur().runWindow)||5,1)}-day net spend</label><input type="number" data-k="${key}.sa.rec5" value="${c.sa.rec5||0}"></div>
+              </div></div>
+            <div class="dsp-block"><div class="dsp-name">PulsePoint <span style="font-weight:400;color:#a7adb5">(no audience fee)</span></div>
+              <div class="inrow">
+                <div class="field"><label>Net spend (record-date est.)</label><input type="number" data-k="${key}.pp.net" value="${c.pp.net}"></div>
+                <div class="field"><label>Recent ${Math.max(num(cur().runWindow)||5,1)}-day net spend</label><input type="number" data-k="${key}.pp.rec5" value="${c.pp.rec5||0}"></div>
+              </div></div>
+          </div>
+          <div class="live-echo"><span>Gross spend &middot; spend % &middot; fcst</span><span class="v" id="echo-${key.replace(/ /g,'_')}-Programmatic">&mdash;</span></div>
+        </div>
+      </div>`;
+    root.appendChild(el);
+  });
+  root.querySelectorAll('input[data-k]').forEach(inp=>{
+    inp.addEventListener('input', e=>{
+      const path = e.target.dataset.k.split('.');
+      let o = cur().campaigns;
+      for(let i=0;i<path.length-1;i++) o=o[path[i]];
+      o[path[path.length-1]] = e.target.value;
+      saveState(); render();
+    });
+  });
+}
+function renderEchoes(rows){
+  rows.forEach(r=>{ const el=document.getElementById(`echo-${r.campaign.replace(/ /g,'_')}-${r.channel}`);
+    if(el) el.textContent = `${fmt(r.grossSpend)} · ${pct(r.spendPct)} · ${r.fcHas?('fcst '+pct(r.fcPct)):'fcst —'}`; });
+}
+
+// ---------- SNAPSHOTS ----------
+function sortedDates(){ return Object.keys(state.snapshots).sort(); }
+function isDirty(){
+  const c = cur(), s = state.snapshots[c.recordDate];
+  if(!s) return true;
+  const pick = o => JSON.stringify({rd:o.recordDate,af:o.agencyFee,ar:o.audRate,rw:o.runWindow,cp:o.campaigns});
+  return pick(c) !== pick(s);
+}
+function saveSnapshot(){
+  const c = cur();
+  if(!c.recordDate){ alert('Set a record date first.'); return; }
+  state.snapshots[c.recordDate] = Object.assign(clone(c), { savedAt: Date.now() });
+  saveState(); renderHistory(); render();
+}
+function loadSnapshot(date){
+  const s = state.snapshots[date]; if(!s) return;
+  state.current = clone(s); delete state.current.savedAt;
+  if(state.current.runWindow===undefined||state.current.runWindow===null) state.current.runWindow = 5;
+  saveState(); syncControls(); buildInputs(); render(); renderHistory();
+}
+function deleteSnapshot(date){
+  if(!confirm('Delete the recorded snapshot for '+fmtDate(date)+'?')) return;
+  delete state.snapshots[date];
+  saveState(); renderHistory(); render();
+}
+
+function renderDirty(){
+  const el = document.getElementById('dirtyState');
+  const c = cur();
+  if(!state.snapshots[c.recordDate]) {
+    el.className = 'dirty unsaved'; el.textContent = `${fmtDate(c.recordDate)} not yet recorded`;
+  } else if(isDirty()) {
+    el.className = 'dirty unsaved'; el.textContent = `Unsaved changes for ${fmtDate(c.recordDate)}`;
+  } else {
+    el.className = 'dirty saved'; el.textContent = `Saved · ${fmtDate(c.recordDate)}`;
+  }
+  document.getElementById('saveSnapBtn').disabled = !!state.snapshots[c.recordDate] && !isDirty();
+}
+function renderQuickChips(){
+  const root = document.getElementById('quickChips');
+  const dates = sortedDates();
+  root.innerHTML = dates.map(d=>`<span class="chip ${d===cur().recordDate?'active':''}" data-load="${d}">${fmtDate(d)}</span>`).join('');
+  root.querySelectorAll('[data-load]').forEach(ch=>ch.addEventListener('click',()=>loadSnapshot(ch.dataset.load)));
+}
+
+function renderHistory(){
+  const dates = sortedDates();
+  document.getElementById('histCount').textContent = dates.length;
+  document.getElementById('d-count').textContent = dates.length;
+  const list = document.getElementById('histList');
+  if(dates.length===0){ list.innerHTML = `<div class="hist-empty">No dates recorded yet. On the Inputs tab, set a record date, enter the numbers, and click <strong>Save / record this date</strong>.</div>`; }
+  else {
+    let html = '<div class="hist-list">';
+    dates.forEach(d=>{
+      const s = state.snapshots[d];
+      const rows = computeFrom(s);
+      const ct = clientFrom(rows, num(s.agencyFee));
+      const p = paceClass(ct);
+      const active = d===cur().recordDate;
+      html += `<div class="hist-card ${active?'active':''}">
+        <div class="hc-top"><span class="hc-date">${fmtDate(d)}</span>${active?'<span class="hc-cur">Viewing</span>':''}</div>
+        <div class="hc-saved">Recorded ${fmtSaved(s.savedAt)}</div>
+        <div class="hc-stat"><span class="k">Client spend</span><span class="v">${fmt(ct.grossSpend)}</span></div>
+        <div class="hc-stat"><span class="k">Spend % / timing</span><span class="v">${pct(ct.spendPct)} / ${pct(ct.timing)}</span></div>
+        <div class="hc-stat"><span class="k">Pacing</span><span class="v"><span class="pill ${p.cls}">${p.label}</span></span></div>
+        <div class="hc-actions">
+          <button class="btn" data-load="${d}" ${active?'disabled':''}>${active?'Loaded':'Load'}</button>
+          <button class="btn danger" data-del="${d}">Delete</button>
+        </div>
+      </div>`;
+    });
+    html += '</div>';
+    list.innerHTML = html;
+    list.querySelectorAll('[data-load]').forEach(b=>{ if(!b.disabled) b.addEventListener('click',()=>loadSnapshot(b.dataset.load)); });
+    list.querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click',()=>deleteSnapshot(b.dataset.del)));
+  }
+  renderQuickChips();
+  renderDirty();
+  renderHistChart();
+}
+
+let histChart;
+function renderHistChart(){
+  const wrap = document.getElementById('histChartWrap');
+  const dates = sortedDates();
+  if(dates.length < 1){ wrap.style.display='none'; if(histChart){histChart.destroy(); histChart=null;} return; }
+  wrap.style.display = '';
+  const labels = dates.map(fmtDate);
+  const campPct = {};
+  ORDER.forEach(k=>campPct[k]=[]);
+  const clientPct = [], timingPct = [];
+  dates.forEach(d=>{
+    const s = state.snapshots[d];
+    const rows = computeFrom(s);
+    ORDER.forEach(k=>{
+      const cr = rows.filter(r=>r.campaign===k);
+      const tb = cr.reduce((a,r)=>a+r.budget,0), tg = cr.reduce((a,r)=>a+r.grossSpend,0);
+      campPct[k].push(tb>0?+(tg/tb*100).toFixed(1):null);
+    });
+    const ct = clientFrom(rows, num(s.agencyFee));
+    clientPct.push(isFinite(ct.spendPct)?+(ct.spendPct*100).toFixed(1):null);
+    timingPct.push(isFinite(ct.timing)?+(ct.timing*100).toFixed(1):null);
+  });
+  const ds = [
+    { label:'Client total', data:clientPct, borderColor:C_AHEAD, backgroundColor:C_AHEAD, borderWidth:3, tension:0.25, pointRadius:4 },
+    ...ORDER.map(k=>({ label:k, data:campPct[k], borderColor:CAMP_COLOR[k], backgroundColor:CAMP_COLOR[k], borderWidth:1.5, tension:0.25, pointRadius:3 })),
+    { label:'Timing %', data:timingPct, borderColor:'#9aa6b4', borderDash:[6,4], borderWidth:2, pointRadius:0, tension:0 }
+  ];
+  const ctx = document.getElementById('histChart');
+  if(histChart) histChart.destroy();
+  histChart = new Chart(ctx,{ type:'line',
+    data:{ labels, datasets:ds },
+    options:{ responsive:true, maintainAspectRatio:false,
+      interaction:{ mode:'index', intersect:false },
+      plugins:{ legend:{position:'top'}, tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${c.parsed.y}%`}} },
+      scales:{ y:{ beginAtZero:true, ticks:{callback:v=>v+'%'}, title:{display:true,text:'% of planned gross budget'} } } }
+  });
+}
+
+function syncControls(){
+  document.getElementById('recordDate').value = cur().recordDate || '';
+  document.getElementById('agencyFee').value = cur().agencyFee;
+  document.getElementById('audRate').value = cur().audRate;
+  document.getElementById('runWindow').value = (cur().runWindow!==undefined&&cur().runWindow!==null)?cur().runWindow:5;
+}
+
+function render(){
+  const rows = compute(), tp = timingFor(cur().recordDate);
+  document.getElementById('timingVal').textContent = isFinite(tp)?pct(tp):'—';
+  document.getElementById('timingDays').textContent = cur().recordDate?`day ${dayOfMonth(cur().recordDate)} of ${daysInMonth(cur().recordDate)}`:'';
+  document.getElementById('d-date').textContent = cur().recordDate || '—';
+  document.getElementById('d-agency').textContent = num(cur().agencyFee)+'%';
+  document.getElementById('d-aud').textContent = '$'+num(cur().audRate);
+  const win = Math.max(num(cur().runWindow)||5,1);
+  document.getElementById('d-win').textContent = win+'-day';
+  document.getElementById('d-remain').textContent = cur().recordDate?`${remainingDaysFor(cur().recordDate)} days left in month`:'—';
+  buildClientTotal(rows);
+  buildResults(rows);
+  renderSummary(rows);
+  renderChart(rows);
+  renderEchoes(rows);
+  renderDirty();
+  renderQuickChips();
+}
+
+// tabs
+document.querySelectorAll('.tab-btn').forEach(b=>{
+  b.addEventListener('click', ()=>{
+    document.querySelectorAll('.tab-btn').forEach(x=>x.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));
+    b.classList.add('active');
+    document.getElementById('panel-'+b.dataset.tab).classList.add('active');
+    if(b.dataset.tab==='dashboard' && chart) chart.resize();
+    if(b.dataset.tab==='history'){ renderHistChart(); if(histChart) histChart.resize(); }
+  });
+});
+
+// controls
+syncControls();
+document.getElementById('recordDate').addEventListener('input', e=>{ cur().recordDate=e.target.value; saveState(); render(); });
+document.getElementById('agencyFee').addEventListener('input', e=>{ cur().agencyFee=e.target.value; saveState(); render(); });
+document.getElementById('audRate').addEventListener('input', e=>{ cur().audRate=e.target.value; saveState(); render(); });
+document.getElementById('runWindow').addEventListener('input', e=>{ cur().runWindow=e.target.value; saveState(); buildInputs(); render(); });
+document.getElementById('saveSnapBtn').addEventListener('click', saveSnapshot);
+document.getElementById('resetBtn').addEventListener('click', ()=>{
+  if(confirm('Reset the current editor to the 6/29 defaults? (Saved snapshots are kept.)')){
+    state.current = clone(DEFAULTS); saveState();
+    syncControls(); buildInputs(); render(); renderHistory();
+  }
+});
+
+buildInputs();
+render();
+renderHistory();
+</script>
+</body>
+</html>
